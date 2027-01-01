@@ -1,0 +1,1891 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Monitoring Disiplin GTK</title>
+
+  <!-- PWA Manifest sebagai Data URI -->
+  <link rel="manifest" href="data:application/manifest+json;charset=utf-8,%7B%22name%22%3A%22Monitoring%20Disiplin%20GTK%22%2C%22short_name%22%3A%22Disiplin%20GTK%22%2C%22start_url%22%3A%22.%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%23FAF6F0%22%2C%22theme_color%22%3A%22%23E98B8B%22%7D" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Font: Nunito & Plus Jakarta Sans -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- Chart.js untuk Grafik Statistik Bulanan -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+  <!-- SheetJS (XLSX) untuk Impor & Download Template Excel Data GTK -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+  <style>
+    :root {
+      --bg-main: #FAF6F0;
+      --bg-card: #FFFFFF;
+      --bg-soft: #FDFBF7;
+      --text-main: #3F342D;
+      --text-body: #5C5149;
+      --text-muted: #8C8077;
+      --border-soft: #E8DFD3;
+      --accent-coral: #E98B8B;
+      --accent-sage: #8FB8A2;
+      --accent-lavender: #B3A1C9;
+      --accent-yellow: #E9C97E;
+      --accent-sky: #8BB8CE;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      font-family: 'Plus Jakarta Sans', 'Nunito', sans-serif;
+      background-color: var(--bg-main);
+      color: var(--text-main);
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+    }
+
+    h1, h2, h3, h4, .font-display {
+      font-family: 'Nunito', 'Plus Jakarta Sans', sans-serif;
+    }
+
+    /* Full Page Wrapper untuk override template Blogger jika disematkan */
+    #app-root {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background-color: var(--bg-main);
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .card-warm {
+      background: var(--bg-card);
+      border: 1px solid var(--border-soft);
+      border-radius: 1.25rem;
+      box-shadow: 0 4px 20px rgba(63, 52, 45, 0.05);
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .card-warm:hover {
+      box-shadow: 0 8px 26px rgba(63, 52, 45, 0.08);
+    }
+
+    .glass-nav {
+      background: rgba(255, 255, 255, 0.86);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-color: var(--border-soft);
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #DCD1C2; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #C8BAA8; }
+
+    /* Print styling untuk Rekap Bulanan */
+    @media print {
+      #sidebar-desktop, #bottom-nav-mobile, #preview-banner, .no-print { display: none !important; }
+      #app-root { position: static; overflow: visible; background: white; }
+      #main-content { margin-left: 0 !important; padding: 0 !important; }
+      .card-warm { box-shadow: none; border: 1px solid #ddd; break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app-root">
+    <!-- Banner Mode Preview (Hanya muncul saat IS_PREVIEW === true) -->
+    <div id="preview-banner" class="hidden sticky top-0 z-50 bg-[#E9C97E]/95 text-[#3F342D] text-xs font-semibold px-4 py-2 flex items-center justify-center gap-2 border-b border-[#d6b364] backdrop-blur-sm">
+      <i data-lucide="sparkles" class="w-4 h-4"></i>
+      <span>MODE PREVIEW AKTIF — Data bersifat sementara di memori (in-memory). Ubah <code>IS_PREVIEW = false</code> saat deploy ke Firebase.</span>
+    </div>
+
+    <!-- Container Utama -->
+    <div id="app-container" class="min-h-screen w-full"></div>
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="fixed top-4 right-4 z-[10050] flex flex-col gap-2 max-w-sm w-full px-4 pointer-events-none"></div>
+
+    <!-- Modal Custom Container -->
+    <div id="modal-root" class="hidden fixed inset-0 z-[10040] bg-[#3F342D]/40 backdrop-blur-sm flex items-center justify-center p-4"></div>
+  </div>
+
+  <script type="module">
+    // =========================================================================
+    // KONFIGURASI APLIKASI (SAKLAR DEPLOYMENT)
+    // =========================================================================
+    const IS_PREVIEW = false; // Ubah menjadi false SAAT DEPLOY / PUBLISH agar terhubung murni ke Firebase tanpa data dummy
+
+    // PASTE FIREBASE CONFIG ANDA DI SINI
+    const firebaseConfig = {
+      apiKey: "AIzaSyAuWcmBWZDBE0nsmRIQBYM6JbtrCmdLY_Y",
+  authDomain: "monitoring-gtk.firebaseapp.com",
+  projectId: "monitoring-gtk",
+  storageBucket: "monitoring-gtk.firebasestorage.app",
+  messagingSenderId: "321491537001",
+  appId: "1:321491537001:web:2f6d6bffae69cd7677a6f8"
+    };
+
+    // =========================================================================
+    // IMPORT FIREBASE SDK (Modular v11)
+    // =========================================================================
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import {
+      getAuth,
+      signInWithEmailAndPassword,
+      signOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import {
+      getFirestore,
+      collection,
+      addDoc,
+      getDocs,
+      doc,
+      updateDoc,
+      deleteDoc,
+      query,
+      where
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // Inisialisasi PWA Service Worker secara dinamis menggunakan Blob
+    if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+      try {
+        const swCode = `
+          self.addEventListener('install', (e) => self.skipWaiting());
+          self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+          self.addEventListener('fetch', (e) => {});
+        `;
+        const blob = new Blob([swCode], { type: 'application/javascript' });
+        const swUrl = URL.createObjectURL(blob);
+        navigator.serviceWorker.register(swUrl).catch(() => {});
+      } catch (err) {
+        // Abaikan jika browser/iframe membatasi SW
+      }
+    }
+
+    // Inisialisasi Firebase hanya saat IS_PREVIEW === false
+    let fbApp = null;
+    let fbAuth = null;
+    let fbDb = null;
+
+    if (!IS_PREVIEW) {
+      try {
+        fbApp = initializeApp(firebaseConfig);
+        fbAuth = getAuth(fbApp);
+        fbDb = getFirestore(fbApp);
+      } catch (err) {
+        console.error("Gagal inisialisasi Firebase:", err);
+      }
+    }
+
+    // =========================================================================
+    // STATE APLIKASI
+    // =========================================================================
+    const todayStr = () => new Date().toISOString().split('T')[0];
+
+    const state = {
+      currentUser: null, // { id, nama, role: 'admin' | 'gtk', nip, jabatan, username }
+      activeMenu: 'dashboard', // dashboard | kepulangan | pembelajaran | tanggung_jawab | pembinaan | rekap | data_gtk
+      loginTab: 'gtk', // admin | gtk
+      filterBulan: todayStr().slice(0, 7),
+      filterGtkId: 'all',
+      chartInstances: [],
+      data: {
+        users_gtk: [],
+        kepulangan: [],
+        pembelajaran: [],
+        tanggung_jawab: [],
+        pembinaan: []
+      }
+    };
+
+    // Data Dummy Minimal (HANYA dimuat ketika IS_PREVIEW === true)
+    function initPreviewDummyData() {
+      if (!IS_PREVIEW) return;
+      const tgl = todayStr();
+      state.data.users_gtk = [
+        {
+          id: 'gtk-1',
+          nip: '198705122015031001',
+          nama: 'Ust. Ahmad Fauzi, S.Pd.',
+          jabatan: 'Guru Matematika',
+          username: 'ahmad',
+          password: '123',
+          role: 'gtk',
+          status_aktif: true
+        },
+        {
+          id: 'gtk-2',
+          nip: '199108242019032004',
+          nama: 'Usth. Siti Aminah, S.Pd.I.',
+          jabatan: 'Guru PAI & Wali Kelas',
+          username: 'siti',
+          password: '123',
+          role: 'gtk',
+          status_aktif: true
+        }
+      ];
+      state.data.kepulangan = [
+        {
+          id: 'kp-1',
+          gtk_id: 'gtk-1',
+          nama_gtk: 'Ust. Ahmad Fauzi, S.Pd.',
+          tanggal: tgl,
+          jam_jadwal: '14:30',
+          jam_pulang: '14:35',
+          status: 'Tepat Waktu',
+          keterangan: 'Selesai seluruh KBM'
+        },
+        {
+          id: 'kp-2',
+          gtk_id: 'gtk-2',
+          nama_gtk: 'Usth. Siti Aminah, S.Pd.I.',
+          tanggal: tgl,
+          jam_jadwal: '14:30',
+          jam_pulang: '13:15',
+          status: 'Pulang Awal',
+          keterangan: 'Izin mengantar anak berobat'
+        }
+      ];
+      state.data.pembelajaran = [
+        {
+          id: 'pb-1',
+          gtk_id: 'gtk-1',
+          nama_gtk: 'Ust. Ahmad Fauzi, S.Pd.',
+          tanggal: tgl,
+          kelas: 'VIII A',
+          mapel: 'Matematika',
+          jam_masuk_jadwal: '07:30',
+          jam_masuk_aktual: '07:30',
+          jam_keluar_aktual: '09:00',
+          status_masuk: 'Tepat Waktu',
+          status_keluar: 'Tepat Waktu'
+        },
+        {
+          id: 'pb-2',
+          gtk_id: 'gtk-2',
+          nama_gtk: 'Usth. Siti Aminah, S.Pd.I.',
+          tanggal: tgl,
+          kelas: 'VII B',
+          mapel: 'PAI',
+          jam_masuk_jadwal: '09:15',
+          jam_masuk_aktual: '09:27',
+          jam_keluar_aktual: '10:45',
+          status_masuk: 'Terlambat',
+          status_keluar: 'Tepat Waktu'
+        }
+      ];
+      state.data.tanggung_jawab = [
+        {
+          id: 'tj-1',
+          gtk_id: 'gtk-1',
+          nama_gtk: 'Ust. Ahmad Fauzi, S.Pd.',
+          tanggal: tgl,
+          nama_tugas: 'Piket Gerbang Pagi & Presensi',
+          kategori: 'Piket Harian',
+          status: 'Selesai',
+          catatan: 'Berjalan lancar dan kondusif'
+        },
+        {
+          id: 'tj-2',
+          gtk_id: 'gtk-2',
+          nama_gtk: 'Usth. Siti Aminah, S.Pd.I.',
+          tanggal: tgl,
+          nama_tugas: 'Laporan Wali Kelas Mingguan',
+          kategori: 'Wali Kelas',
+          status: 'Proses',
+          catatan: 'Menunggu rekap absensi siswa'
+        }
+      ];
+      state.data.pembinaan = [
+        {
+          id: 'pm-1',
+          gtk_id: 'gtk-2',
+          nama_gtk: 'Usth. Siti Aminah, S.Pd.I.',
+          tanggal: tgl,
+          temuan: 'Keterlambatan masuk kelas VII B selama 12 menit.',
+          klarifikasi: 'Ada konsultasi mendadak dengan orang tua siswa.',
+          arahan_pembinaan: 'Mohon memberi kabar kepada guru piket sebelum jam masuk.',
+          komitmen: 'Siap menginformasikan lebih awal jika ada kendala.',
+          status: 'Selesai'
+        }
+      ];
+    }
+
+    // =========================================================================
+    // UTILITAS UI (TOAST, MODAL, ESCAPE HTML)
+    // =========================================================================
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function showToast(message, type = 'success') {
+      const container = document.getElementById('toast-container');
+      const colors = {
+        success: 'bg-[#8FB8A2] text-white border-[#7ba58e]',
+        error: 'bg-[#E98B8B] text-white border-[#d67676]',
+        info: 'bg-[#8BB8CE] text-white border-[#76a5bc]',
+        warning: 'bg-[#E9C97E] text-[#3F342D] border-[#d6b364]'
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-lg border text-sm font-semibold flex items-center gap-2 transition-all duration-300 ${colors[type] || colors.info}`;
+      el.innerHTML = `<span>${esc(message)}</span>`;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(-6px)';
+        setTimeout(() => el.remove(), 300);
+      }, 3200);
+    }
+
+    function openModal(title, bodyHtml, onMount = null) {
+      const root = document.getElementById('modal-root');
+      root.innerHTML = `
+        <div class="card-warm w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 sm:p-6 bg-white relative">
+          <div class="flex items-center justify-between gap-3 pb-3 mb-4 border-b border-[#E8DFD3]">
+            <h3 class="text-lg font-extrabold text-[#3F342D]">${esc(title)}</h3>
+            <button id="modal-close-btn" class="p-1.5 rounded-full hover:bg-[#FAF6F0] text-[#8C8077] transition" aria-label="Tutup">
+              <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+          </div>
+          <div>${bodyHtml}</div>
+        </div>
+      `;
+      root.classList.remove('hidden');
+      lucide.createIcons();
+      document.getElementById('modal-close-btn').onclick = closeModal;
+      root.onclick = (e) => { if (e.target === root) closeModal(); };
+      if (onMount) onMount(root);
+    }
+
+    function closeModal() {
+      const root = document.getElementById('modal-root');
+      root.classList.add('hidden');
+      root.innerHTML = '';
+    }
+
+    function openConfirmModal(message, onConfirm) {
+      openModal('Konfirmasi', `
+        <p class="text-sm text-[#5C5149] mb-5">${esc(message)}</p>
+        <div class="flex justify-end gap-2">
+          <button id="confirm-cancel" class="px-4 py-2 rounded-xl border border-[#E8DFD3] text-sm font-semibold text-[#5C5149] hover:bg-[#FAF6F0]">Batal</button>
+          <button id="confirm-ok" class="px-4 py-2 rounded-xl bg-[#E98B8B] text-white text-sm font-bold hover:opacity-90">Ya, Lanjutkan</button>
+        </div>
+      `, () => {
+        document.getElementById('confirm-cancel').onclick = closeModal;
+        document.getElementById('confirm-ok').onclick = () => {
+          closeModal();
+          onConfirm();
+        };
+      });
+    }
+
+    // =========================================================================
+    // OPERASI DATABASE (STRICT DUAL-MODE: IN-MEMORY VS FIRESTORE)
+    // =========================================================================
+    async function loadAllData() {
+      if (IS_PREVIEW) return;
+      if (!fbDb) return;
+      const cols = ['users_gtk', 'kepulangan', 'pembelajaran', 'tanggung_jawab', 'pembinaan'];
+      try {
+        for (const colName of cols) {
+          const snap = await getDocs(collection(fbDb, colName));
+          state.data[colName] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        }
+      } catch (err) {
+        console.error('Gagal memuat data Firestore:', err);
+        showToast('Gagal memuat data dari Firestore. Periksa konfigurasi & rules.', 'error');
+      }
+    }
+
+    async function addRecord(colName, payload) {
+      if (IS_PREVIEW) {
+        const id = colName + '-' + Date.now();
+        state.data[colName].unshift({ id, ...payload });
+        return id;
+      }
+      const ref = await addDoc(collection(fbDb, colName), payload);
+      state.data[colName].unshift({ id: ref.id, ...payload });
+      return ref.id;
+    }
+
+    async function updateRecord(colName, id, updates) {
+      if (IS_PREVIEW) {
+        const idx = state.data[colName].findIndex(item => item.id === id);
+        if (idx !== -1) state.data[colName][idx] = { ...state.data[colName][idx], ...updates };
+        return;
+      }
+      await updateDoc(doc(fbDb, colName, id), updates);
+      const idx = state.data[colName].findIndex(item => item.id === id);
+      if (idx !== -1) state.data[colName][idx] = { ...state.data[colName][idx], ...updates };
+    }
+
+    async function deleteRecord(colName, id) {
+      if (IS_PREVIEW) {
+        state.data[colName] = state.data[colName].filter(item => item.id !== id);
+        return;
+      }
+      await deleteDoc(doc(fbDb, colName, id));
+      state.data[colName] = state.data[colName].filter(item => item.id !== id);
+    }
+
+    // Helper membandingkan jam "HH:MM"
+    function compareTime(actual, target) {
+      if (!actual || !target) return 0;
+      const [ah, am] = actual.split(':').map(Number);
+      const [th, tm] = target.split(':').map(Number);
+      return (ah * 60 + am) - (th * 60 + tm);
+    }
+
+    // Filter data sesuai hak akses (Admin melihat semua, GTK melihat miliknya)
+    function getScopedList(colName) {
+      const list = state.data[colName] || [];
+      if (state.currentUser?.role === 'admin') return list;
+      return list.filter(item => item.gtk_id === state.currentUser?.id);
+    }
+
+    // =========================================================================
+    // AUTENTIKASI HYBRID (ADMIN: FIREBASE AUTH, GTK: VALIDASI FIRESTORE)
+    // =========================================================================
+    async function handleAdminLogin(email, password) {
+      if (IS_PREVIEW) {
+        if (email === 'admin@sekolah.sch.id' && password === 'admin123') {
+          state.currentUser = {
+            id: 'admin-preview',
+            nama: 'Kepala Sekolah (Admin)',
+            jabatan: 'Administrator',
+            role: 'admin',
+            email
+          };
+          state.activeMenu = 'dashboard';
+          showToast('Berhasil masuk sebagai Admin (Mode Preview)', 'success');
+          render();
+          return;
+        }
+        showToast('Akun demo Admin: admin@sekolah.sch.id / admin123', 'error');
+        return;
+      }
+
+      try {
+        const cred = await signInWithEmailAndPassword(fbAuth, email, password);
+        state.currentUser = {
+          id: cred.user.uid,
+          nama: 'Administrator',
+          jabatan: 'Admin Sistem',
+          role: 'admin',
+          email: cred.user.email
+        };
+        await loadAllData();
+        state.activeMenu = 'dashboard';
+        showToast('Login Admin berhasil!', 'success');
+        render();
+      } catch (err) {
+        showToast('Login Admin gagal: Email atau password salah.', 'error');
+      }
+    }
+
+    async function handleGtkLogin(username, password) {
+      if (IS_PREVIEW) {
+        const found = state.data.users_gtk.find(
+          u => u.username === username.trim() && u.password === password
+        );
+        if (found) {
+          state.currentUser = { ...found, role: 'gtk' };
+          state.activeMenu = 'dashboard';
+          showToast(`Selamat datang, ${found.nama}!`, 'success');
+          render();
+          return;
+        }
+        showToast('Username atau password GTK tidak ditemukan.', 'error');
+        return;
+      }
+
+      try {
+        const q = query(
+          collection(fbDb, 'users_gtk'),
+          where('username', '==', username.trim()),
+          where('password', '==', password)
+        );
+        const snap = await getDocs(q);
+        if (snap.empty) {
+          showToast('Username atau password GTK salah.', 'error');
+          return;
+        }
+        const userDoc = snap.docs[0];
+        state.currentUser = { id: userDoc.id, ...userDoc.data(), role: 'gtk' };
+        await loadAllData();
+        state.activeMenu = 'dashboard';
+        showToast(`Selamat datang, ${state.currentUser.nama}!`, 'success');
+        render();
+      } catch (err) {
+        console.error(err);
+        showToast('Gagal melakukan verifikasi GTK ke Firestore.', 'error');
+      }
+    }
+
+    async function handleLogout() {
+      if (!IS_PREVIEW && fbAuth && state.currentUser?.role === 'admin') {
+        try { await signOut(fbAuth); } catch (e) {}
+      }
+      state.currentUser = null;
+      state.activeMenu = 'dashboard';
+      render();
+      showToast('Anda telah keluar dari aplikasi.', 'info');
+    }
+
+    // =========================================================================
+    // NAVIGASI MENU
+    // =========================================================================
+    function getNavItems() {
+      const items = [
+        { id: 'dashboard', label: 'Beranda', icon: 'layout-dashboard', color: '#E98B8B' },
+        { id: 'kepulangan', label: 'Kepulangan', icon: 'log-out', color: '#E98B8B' },
+        { id: 'pembelajaran', label: 'Pembelajaran', icon: 'clock', color: '#8FB8A2' },
+        { id: 'tanggung_jawab', label: 'Tugas', icon: 'check-square', color: '#B3A1C9' },
+        { id: 'pembinaan', label: 'Pembinaan', icon: 'message-square-heart', color: '#E9C97E' },
+        { id: 'rekap', label: 'Rekap', icon: 'bar-chart-3', color: '#8BB8CE' }
+      ];
+      if (state.currentUser?.role === 'admin') {
+        items.push({ id: 'data_gtk', label: 'Data GTK', icon: 'users', color: '#8FB8A2' });
+      }
+      return items;
+    }
+
+    // =========================================================================
+    // RENDER HALAMAN LOGIN
+    // =========================================================================
+    function renderLoginView() {
+      const previewInfoHtml = IS_PREVIEW ? `
+        <div class="mt-5 p-3.5 rounded-2xl bg-[#FDFBF7] border border-[#E8DFD3] text-xs text-[#5C5149] space-y-1">
+          <div class="font-bold text-[#3F342D] flex items-center gap-1.5">
+            <i data-lucide="info" class="w-3.5 h-3.5 text-[#E98B8B]"></i>
+            Akun Demo (Khusus Mode Preview):
+          </div>
+          <div>• <strong>Admin:</strong> <code>admin@sekolah.sch.id</code> / <code>admin123</code></div>
+          <div>• <strong>GTK:</strong> <code>ahmad</code> / <code>123</code> atau <code>siti</code> / <code>123</code></div>
+        </div>
+      ` : '';
+
+      return `
+        <div class="min-h-screen flex items-center justify-center p-4 sm:p-6 bg-[#FAF6F0]">
+          <div class="card-warm w-full max-w-md p-6 sm:p-8 bg-white">
+            <!-- Header Brand -->
+            <div class="text-center mb-6">
+              <div class="w-16 h-16 mx-auto rounded-2xl bg-[#E98B8B]/15 border border-[#E98B8B]/30 flex items-center justify-center mb-3">
+                <i data-lucide="shield-check" class="w-8 h-8 text-[#E98B8B]"></i>
+              </div>
+              <h1 class="text-2xl font-extrabold text-[#3F342D] tracking-tight">Monitoring Disiplin GTK</h1>
+              <div class="inline-block mt-2 px-3 py-1 rounded-full bg-[#8FB8A2]/15 text-[#4c7961] text-xs font-bold">
+                Ramah, Tertib &amp; Suportif
+              </div>
+            </div>
+
+            <!-- Tab Switcher -->
+            <div class="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-[#FAF6F0] border border-[#E8DFD3] mb-5">
+              <button id="tab-gtk" class="py-2 rounded-xl text-sm font-bold transition ${state.loginTab === 'gtk' ? 'bg-white text-[#3F342D] shadow-sm' : 'text-[#8C8077]'}">
+                GTK / Guru
+              </button>
+              <button id="tab-admin" class="py-2 rounded-xl text-sm font-bold transition ${state.loginTab === 'admin' ? 'bg-white text-[#3F342D] shadow-sm' : 'text-[#8C8077]'}">
+                Admin
+              </button>
+            </div>
+
+            <!-- Form Login -->
+            <form id="login-form" class="space-y-4">
+              ${state.loginTab === 'admin' ? `
+                <div>
+                  <label class="block text-xs font-bold text-[#5C5149] mb-1.5">Email Admin</label>
+                  <input type="email" id="login-email" required placeholder="admin@sekolah.sch.id"
+                    class="w-full px-4 py-2.5 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm focus:outline-none focus:ring-2 focus:ring-[#E98B8B]/50" />
+                </div>
+              ` : `
+                <div>
+                  <label class="block text-xs font-bold text-[#5C5149] mb-1.5">Username GTK</label>
+                  <input type="text" id="login-username" required placeholder="Masukkan username"
+                    class="w-full px-4 py-2.5 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm focus:outline-none focus:ring-2 focus:ring-[#8FB8A2]/50" />
+                </div>
+              `}
+              <div>
+                <label class="block text-xs font-bold text-[#5C5149] mb-1.5">Password</label>
+                <input type="password" id="login-password" required placeholder="••••••••"
+                  class="w-full px-4 py-2.5 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm focus:outline-none focus:ring-2 focus:ring-[#E98B8B]/50" />
+              </div>
+
+              <button type="submit"
+                class="w-full py-3 rounded-xl font-extrabold text-sm text-white shadow-sm transition active:scale-[0.98] ${state.loginTab === 'admin' ? 'bg-[#E98B8B] hover:bg-[#dc7a7a]' : 'bg-[#8FB8A2] hover:bg-[#7da791]'}">
+                Masuk sebagai ${state.loginTab === 'admin' ? 'Admin' : 'GTK'}
+              </button>
+            </form>
+
+            ${previewInfoHtml}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // RENDER DASHBOARD / BERANDA
+    // =========================================================================
+    function renderDashboardView() {
+      const kepulangan = getScopedList('kepulangan');
+      const pembelajaran = getScopedList('pembelajaran');
+      const tugas = getScopedList('tanggung_jawab');
+      const pembinaan = getScopedList('pembinaan');
+
+      const tepatPulang = kepulangan.filter(x => x.status === 'Tepat Waktu').length;
+      const pulangAwal = kepulangan.filter(x => x.status === 'Pulang Awal').length;
+      const telatKelas = pembelajaran.filter(x => x.status_masuk === 'Terlambat').length;
+      const tugasSelesai = tugas.filter(x => x.status === 'Selesai').length;
+      const pembinaanAktif = pembinaan.filter(x => x.status === 'Terbuka').length;
+
+      return `
+        <div class="space-y-5">
+          <!-- Hero Greeting Banner -->
+          <div class="card-warm p-5 sm:p-6 bg-gradient-to-r from-[#FFFDF9] to-[#FAF2E8] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E98B8B]/15 text-[#b55555] text-xs font-bold mb-2">
+                <i data-lucide="sun" class="w-3.5 h-3.5"></i>
+                ${new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+              </div>
+              <h2 class="text-2xl font-extrabold text-[#3F342D]">Assalamu'alaikum, ${esc(state.currentUser.nama)}</h2>
+              <p class="text-sm text-[#5C5149] mt-1">Disiplin adalah wujud amanah dan keteladanan bagi peserta didik.</p>
+            </div>
+            <div class="flex gap-2">
+              <button data-nav="kepulangan" class="px-4 py-2.5 rounded-xl bg-[#E98B8B] text-white text-xs sm:text-sm font-bold shadow-sm hover:opacity-90">
+                Catat Kepulangan
+              </button>
+              <button data-nav="rekap" class="px-4 py-2.5 rounded-xl bg-white border border-[#E8DFD3] text-[#3F342D] text-xs sm:text-sm font-bold hover:bg-[#FAF6F0]">
+                Lihat Rekap
+              </button>
+            </div>
+          </div>
+
+          <!-- 4 Kartu Ringkasan Pastel -->
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+            <div class="card-warm p-4 border-l-4 border-l-[#E98B8B]">
+              <div class="flex items-center justify-between mb-2">
+                <span class="w-8 h-8 rounded-full bg-[#E98B8B]/15 text-[#E98B8B] flex items-center justify-center font-extrabold text-xs">1</span>
+                <i data-lucide="log-out" class="w-4 h-4 text-[#E98B8B]"></i>
+              </div>
+              <div class="text-2xl font-extrabold text-[#3F342D]">${pulangAwal}</div>
+              <div class="text-xs font-semibold text-[#8C8077]">Pulang Awal (${tepatPulang} Tepat)</div>
+            </div>
+
+            <div class="card-warm p-4 border-l-4 border-l-[#8FB8A2]">
+              <div class="flex items-center justify-between mb-2">
+                <span class="w-8 h-8 rounded-full bg-[#8FB8A2]/20 text-[#5c8971] flex items-center justify-center font-extrabold text-xs">2</span>
+                <i data-lucide="clock" class="w-4 h-4 text-[#8FB8A2]"></i>
+              </div>
+              <div class="text-2xl font-extrabold text-[#3F342D]">${telatKelas}</div>
+              <div class="text-xs font-semibold text-[#8C8077]">Terlambat Masuk Kelas</div>
+            </div>
+
+            <div class="card-warm p-4 border-l-4 border-l-[#B3A1C9]">
+              <div class="flex items-center justify-between mb-2">
+                <span class="w-8 h-8 rounded-full bg-[#B3A1C9]/20 text-[#755f90] flex items-center justify-center font-extrabold text-xs">3</span>
+                <i data-lucide="check-square" class="w-4 h-4 text-[#B3A1C9]"></i>
+              </div>
+              <div class="text-2xl font-extrabold text-[#3F342D]">${tugasSelesai}/${tugas.length}</div>
+              <div class="text-xs font-semibold text-[#8C8077]">Tugas Tambahan Selesai</div>
+            </div>
+
+            <div class="card-warm p-4 border-l-4 border-l-[#E9C97E]">
+              <div class="flex items-center justify-between mb-2">
+                <span class="w-8 h-8 rounded-full bg-[#E9C97E]/25 text-[#9c792a] flex items-center justify-center font-extrabold text-xs">4</span>
+                <i data-lucide="message-square-heart" class="w-4 h-4 text-[#d6ad4d]"></i>
+              </div>
+              <div class="text-2xl font-extrabold text-[#3F342D]">${pembinaanAktif}</div>
+              <div class="text-xs font-semibold text-[#8C8077]">Catatan Pembinaan Aktif</div>
+            </div>
+          </div>
+
+          <!-- Bento Grid 2 Kolom (Terinspirasi dari kartu bernomor poster) -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="card-warm p-5">
+              <div class="flex items-center justify-between mb-3">
+                <h3 class="font-extrabold text-[#3F342D] flex items-center gap-2">
+                  <span class="w-6 h-6 rounded-full bg-[#E98B8B]/20 text-[#c96262] text-xs flex items-center justify-center font-extrabold">1</span>
+                  Kepulangan Terbaru
+                </h3>
+                <button data-nav="kepulangan" class="text-xs font-bold text-[#E98B8B] hover:underline">Semua</button>
+              </div>
+              ${kepulangan.length === 0 ? `<p class="text-sm text-[#8C8077] py-6 text-center">Belum ada data kepulangan.</p>` : `
+                <div class="divide-y divide-[#EFE7DC]">
+                  ${kepulangan.slice(0, 4).map(k => `
+                    <div class="py-2.5 flex items-center justify-between gap-2">
+                      <div>
+                        <div class="text-sm font-bold text-[#3F342D]">${esc(k.nama_gtk)}</div>
+                        <div class="text-xs text-[#8C8077]">${esc(k.tanggal)} • Pulang ${esc(k.jam_pulang)} (Jadwal ${esc(k.jam_jadwal)})</div>
+                      </div>
+                      <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${k.status === 'Tepat Waktu' ? 'bg-[#8FB8A2]/20 text-[#48755d]' : 'bg-[#E98B8B]/20 text-[#b54e4e]'}">
+                        ${esc(k.status)}
+                      </span>
+                    </div>
+                  `).join('')}
+                </div>
+              `}
+            </div>
+
+            <div class="card-warm p-5">
+              <div class="flex items-center justify-between mb-3">
+                <h3 class="font-extrabold text-[#3F342D] flex items-center gap-2">
+                  <span class="w-6 h-6 rounded-full bg-[#E9C97E]/30 text-[#9c792a] text-xs flex items-center justify-center font-extrabold">4</span>
+                  Catatan Pembinaan Terbaru
+                </h3>
+                <button data-nav="pembinaan" class="text-xs font-bold text-[#9c792a] hover:underline">Semua</button>
+              </div>
+              ${pembinaan.length === 0 ? `<p class="text-sm text-[#8C8077] py-6 text-center">Belum ada catatan pembinaan.</p>` : `
+                <div class="divide-y divide-[#EFE7DC]">
+                  ${pembinaan.slice(0, 4).map(p => `
+                    <div class="py-2.5">
+                      <div class="flex items-center justify-between gap-2 mb-1">
+                        <span class="text-sm font-bold text-[#3F342D]">${esc(p.nama_gtk)}</span>
+                        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${p.status === 'Selesai' ? 'bg-[#8FB8A2]/20 text-[#48755d]' : 'bg-[#E9C97E]/30 text-[#8a681e]'}">${esc(p.status)}</span>
+                      </div>
+                      <p class="text-xs text-[#5C5149] line-clamp-2">${esc(p.temuan)}</p>
+                    </div>
+                  `).join('')}
+                </div>
+              `}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 1. MENU KEPULANGAN GTK
+    // =========================================================================
+    function renderKepulanganView() {
+      const list = getScopedList('kepulangan');
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-extrabold text-[#3F342D] flex items-center gap-2">
+                <span class="w-7 h-7 rounded-full bg-[#E98B8B]/20 text-[#c96262] text-sm flex items-center justify-center">1</span>
+                Kepulangan GTK
+              </h2>
+              <p class="text-xs text-[#8C8077]">Monitoring jam pulang dan kepulangan sebelum waktunya.</p>
+            </div>
+            <button id="btn-add-kepulangan" class="px-4 py-2.5 rounded-xl bg-[#E98B8B] text-white text-sm font-bold shadow-sm hover:opacity-90 flex items-center justify-center gap-1.5">
+              <i data-lucide="plus" class="w-4 h-4"></i> Catat Kepulangan
+            </button>
+          </div>
+
+          <div class="card-warm overflow-hidden">
+            ${list.length === 0 ? `<p class="p-8 text-center text-sm text-[#8C8077]">Belum ada data kepulangan GTK.</p>` : `
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-sm">
+                  <thead class="bg-[#FDFBF7] border-b border-[#E8DFD3] text-xs font-bold text-[#8C8077]">
+                    <tr>
+                      <th class="px-4 py-3">Tanggal</th>
+                      <th class="px-4 py-3">Nama GTK</th>
+                      <th class="px-4 py-3">Jadwal</th>
+                      <th class="px-4 py-3">Aktual</th>
+                      <th class="px-4 py-3">Status</th>
+                      <th class="px-4 py-3">Keterangan</th>
+                      ${state.currentUser.role === 'admin' ? `<th class="px-4 py-3 text-right">Aksi</th>` : ''}
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[#EFE7DC]">
+                    ${list.map(k => `
+                      <tr class="hover:bg-[#FAF6F0]/60">
+                        <td class="px-4 py-3 whitespace-nowrap">${esc(k.tanggal)}</td>
+                        <td class="px-4 py-3 font-bold text-[#3F342D]">${esc(k.nama_gtk)}</td>
+                        <td class="px-4 py-3">${esc(k.jam_jadwal)}</td>
+                        <td class="px-4 py-3 font-semibold">${esc(k.jam_pulang)}</td>
+                        <td class="px-4 py-3">
+                          <span class="px-2.5 py-1 rounded-full text-xs font-bold ${k.status === 'Tepat Waktu' ? 'bg-[#8FB8A2]/20 text-[#48755d]' : 'bg-[#E98B8B]/20 text-[#b54e4e]'}">
+                            ${esc(k.status)}
+                          </span>
+                        </td>
+                        <td class="px-4 py-3 text-xs text-[#5C5149]">${esc(k.keterangan)}</td>
+                        ${state.currentUser.role === 'admin' ? `
+                          <td class="px-4 py-3 text-right">
+                            <button data-del="kepulangan:${esc(k.id)}" class="p-1.5 rounded-lg text-[#E98B8B] hover:bg-[#E98B8B]/10" title="Hapus">
+                              <i data-lucide="trash-2" class="w-4 h-4"></i>
+                            </button>
+                          </td>
+                        ` : ''}
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    function openAddKepulanganModal() {
+      const isAdmin = state.currentUser.role === 'admin';
+      const gtkOptions = state.data.users_gtk.map(u => `<option value="${esc(u.id)}">${esc(u.nama)}</option>`).join('');
+      openModal('Catat Kepulangan GTK', `
+        <form id="form-kepulangan" class="space-y-3.5">
+          ${isAdmin ? `
+            <div>
+              <label class="block text-xs font-bold text-[#5C5149] mb-1">Pilih GTK</label>
+              <select name="gtk_id" required class="w-full px-3.5 py-2.5 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm">
+                ${gtkOptions || `<option value="">Belum ada data GTK</option>`}
+              </select>
+            </div>
+          ` : ''}
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-[#5C5149] mb-1">Tanggal</label>
+              <input type="date" name="tanggal" value="${todayStr()}" required class="w-full px-3 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-[#5C5149] mb-1">Jam Jadwal</label>
+              <input type="time" name="jam_jadwal" value="14:30" required class="w-full px-3 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-[#5C5149] mb-1">Jam Pulang</label>
+              <input type="time" name="jam_pulang" value="14:30" required class="w-full px-3 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-[#5C5149] mb-1">Keterangan / Alasan</label>
+            <textarea name="keterangan" rows="2" placeholder="Contoh: Selesai KBM atau alasan pulang awal..." class="w-full px-3.5 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm"></textarea>
+          </div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" id="btn-cancel-modal" class="px-4 py-2 rounded-xl border border-[#E8DFD3] text-sm font-semibold">Batal</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-[#E98B8B] text-white text-sm font-bold">Simpan</button>
+          </div>
+        </form>
+      `, () => {
+        document.getElementById('btn-cancel-modal').onclick = closeModal;
+        document.getElementById('form-kepulangan').onsubmit = async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const gtkId = isAdmin ? fd.get('gtk_id') : state.currentUser.id;
+          const gtkObj = isAdmin ? state.data.users_gtk.find(u => u.id === gtkId) : state.currentUser;
+          if (!gtkObj) { showToast('Pilih GTK terlebih dahulu.', 'warning'); return; }
+          const jamJadwal = fd.get('jam_jadwal');
+          const jamPulang = fd.get('jam_pulang');
+          const status = compareTime(jamPulang, jamJadwal) < 0 ? 'Pulang Awal' : 'Tepat Waktu';
+          await addRecord('kepulangan', {
+            gtk_id: gtkObj.id,
+            nama_gtk: gtkObj.nama,
+            tanggal: fd.get('tanggal'),
+            jam_jadwal: jamJadwal,
+            jam_pulang: jamPulang,
+            status,
+            keterangan: fd.get('keterangan') || '-'
+          });
+          closeModal();
+          showToast('Data kepulangan berhasil disimpan.', 'success');
+          render();
+        };
+      });
+    }
+
+    // =========================================================================
+    // 2. MENU DISIPLIN PEMBELAJARAN
+    // =========================================================================
+    function renderPembelajaranView() {
+      const list = getScopedList('pembelajaran');
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-extrabold text-[#3F342D] flex items-center gap-2">
+                <span class="w-7 h-7 rounded-full bg-[#8FB8A2]/25 text-[#48755d] text-sm flex items-center justify-center">2</span>
+                Disiplin Pembelajaran
+              </h2>
+              <p class="text-xs text-[#8C8077]">Ketepatan waktu masuk dan keluar kelas setiap jam pelajaran.</p>
+            </div>
+            <button id="btn-add-pembelajaran" class="px-4 py-2.5 rounded-xl bg-[#8FB8A2] text-white text-sm font-bold shadow-sm hover:opacity-90 flex items-center justify-center gap-1.5">
+              <i data-lucide="plus" class="w-4 h-4"></i> Catat Pembelajaran
+            </button>
+          </div>
+
+          <div class="card-warm overflow-hidden">
+            ${list.length === 0 ? `<p class="p-8 text-center text-sm text-[#8C8077]">Belum ada data disiplin pembelajaran.</p>` : `
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-sm">
+                  <thead class="bg-[#FDFBF7] border-b border-[#E8DFD3] text-xs font-bold text-[#8C8077]">
+                    <tr>
+                      <th class="px-4 py-3">Tanggal</th>
+                      <th class="px-4 py-3">Nama GTK</th>
+                      <th class="px-4 py-3">Kelas / Mapel</th>
+                      <th class="px-4 py-3">Masuk (Jadwal/Aktual)</th>
+                      <th class="px-4 py-3">Status Masuk</th>
+                      <th class="px-4 py-3">Keluar Aktual</th>
+                      ${state.currentUser.role === 'admin' ? `<th class="px-4 py-3 text-right">Aksi</th>` : ''}
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[#EFE7DC]">
+                    ${list.map(p => `
+                      <tr class="hover:bg-[#FAF6F0]/60">
+                        <td class="px-4 py-3 whitespace-nowrap">${esc(p.tanggal)}</td>
+                        <td class="px-4 py-3 font-bold text-[#3F342D]">${esc(p.nama_gtk)}</td>
+                        <td class="px-4 py-3">${esc(p.kelas)} • ${esc(p.mapel)}</td>
+                        <td class="px-4 py-3">${esc(p.jam_masuk_jadwal)} / <strong>${esc(p.jam_masuk_aktual)}</strong></td>
+                        <td class="px-4 py-3">
+                          <span class="px-2.5 py-1 rounded-full text-xs font-bold ${p.status_masuk === 'Tepat Waktu' ? 'bg-[#8FB8A2]/20 text-[#48755d]' : 'bg-[#E9C97E]/35 text-[#8a681e]'}">
+                            ${esc(p.status_masuk)}
+                          </span>
+                        </td>
+                        <td class="px-4 py-3">${esc(p.jam_keluar_aktual)}</td>
+                        ${state.currentUser.role === 'admin' ? `
+                          <td class="px-4 py-3 text-right">
+                            <button data-del="pembelajaran:${esc(p.id)}" class="p-1.5 rounded-lg text-[#E98B8B] hover:bg-[#E98B8B]/10">
+                              <i data-lucide="trash-2" class="w-4 h-4"></i>
+                            </button>
+                          </td>
+                        ` : ''}
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    function openAddPembelajaranModal() {
+      const isAdmin = state.currentUser.role === 'admin';
+      const gtkOptions = state.data.users_gtk.map(u => `<option value="${esc(u.id)}">${esc(u.nama)}</option>`).join('');
+      openModal('Catat Disiplin Pembelajaran', `
+        <form id="form-pembelajaran" class="space-y-3.5">
+          ${isAdmin ? `
+            <div>
+              <label class="block text-xs font-bold text-[#5C5149] mb-1">Pilih GTK</label>
+              <select name="gtk_id" required class="w-full px-3.5 py-2.5 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm">
+                ${gtkOptions || `<option value="">Belum ada data GTK</option>`}
+              </select>
+            </div>
+          ` : ''}
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-[#5C5149] mb-1">Tanggal</label>
+              <input type="date" name="tanggal" value="${todayStr()}" required class="w-full px-3 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-[#5C5149] mb-1">Kelas</label>
+              <input type="text" name="kelas" placeholder="VIII A" required class="w-full px-3 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-[#5C5149] mb-1">Mapel</label>
+              <input type="text" name="mapel" placeholder="Matematika" required class="w-full px-3 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm" />
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-[#5C5149] mb-1">Jadwal Masuk</label>
+              <input type="time" name="jam_masuk_jadwal" value="07:30" required class="w-full px-3 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-[#5C5149] mb-1">Masuk Aktual</label>
+              <input type="time" name="jam_masuk_aktual" value="07:30" required class="w-full px-3 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-[#5C5149] mb-1">Keluar Aktual</label>
+              <input type="time" name="jam_keluar_aktual" value="09:00" required class="w-full px-3 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm" />
+            </div>
+          </div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" id="btn-cancel-modal" class="px-4 py-2 rounded-xl border border-[#E8DFD3] text-sm font-semibold">Batal</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-[#8FB8A2] text-white text-sm font-bold">Simpan</button>
+          </div>
+        </form>
+      `, () => {
+        document.getElementById('btn-cancel-modal').onclick = closeModal;
+        document.getElementById('form-pembelajaran').onsubmit = async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const gtkId = isAdmin ? fd.get('gtk_id') : state.currentUser.id;
+          const gtkObj = isAdmin ? state.data.users_gtk.find(u => u.id === gtkId) : state.currentUser;
+          if (!gtkObj) { showToast('Pilih GTK terlebih dahulu.', 'warning'); return; }
+          const jadwal = fd.get('jam_masuk_jadwal');
+          const aktual = fd.get('jam_masuk_aktual');
+          const statusMasuk = compareTime(aktual, jadwal) > 0 ? 'Terlambat' : 'Tepat Waktu';
+          await addRecord('pembelajaran', {
+            gtk_id: gtkObj.id,
+            nama_gtk: gtkObj.nama,
+            tanggal: fd.get('tanggal'),
+            kelas: fd.get('kelas'),
+            mapel: fd.get('mapel'),
+            jam_masuk_jadwal: jadwal,
+            jam_masuk_aktual: aktual,
+            jam_keluar_aktual: fd.get('jam_keluar_aktual'),
+            status_masuk: statusMasuk,
+            status_keluar: 'Tepat Waktu'
+          });
+          closeModal();
+          showToast('Data pembelajaran berhasil disimpan.', 'success');
+          render();
+        };
+      });
+    }
+
+    // =========================================================================
+    // 3. MENU PELAKSANAAN TANGGUNG JAWAB
+    // =========================================================================
+    function renderTanggungJawabView() {
+      const list = getScopedList('tanggung_jawab');
+      const badgeClass = (s) => {
+        if (s === 'Selesai') return 'bg-[#8FB8A2]/20 text-[#48755d]';
+        if (s === 'Proses') return 'bg-[#E9C97E]/30 text-[#8a681e]';
+        return 'bg-[#E98B8B]/20 text-[#b54e4e]';
+      };
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-extrabold text-[#3F342D] flex items-center gap-2">
+                <span class="w-7 h-7 rounded-full bg-[#B3A1C9]/25 text-[#674f82] text-sm flex items-center justify-center">3</span>
+                Pelaksanaan Tanggung Jawab
+              </h2>
+              <p class="text-xs text-[#8C8077]">Pelaksanaan tugas tambahan dan tanggung jawab lainnya.</p>
+            </div>
+            <button id="btn-add-tj" class="px-4 py-2.5 rounded-xl bg-[#B3A1C9] text-white text-sm font-bold shadow-sm hover:opacity-90 flex items-center justify-center gap-1.5">
+              <i data-lucide="plus" class="w-4 h-4"></i> Tambah Tugas
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            ${list.length === 0 ? `<div class="card-warm p-8 text-center text-sm text-[#8C8077] md:col-span-2">Belum ada data pelaksanaan tanggung jawab.</div>` :
+              list.map(t => `
+                <div class="card-warm p-4 border-l-4 border-l-[#B3A1C9] flex flex-col justify-between gap-3">
+                  <div>
+                    <div class="flex items-start justify-between gap-2 mb-1">
+                      <span class="text-xs font-bold text-[#8C8077]">${esc(t.tanggal)} • ${esc(t.kategori)}</span>
+                      <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${badgeClass(t.status)}">${esc(t.status)}</span>
+                    </div>
+                    <h4 class="font-extrabold text-[#3F342D]">${esc(t.nama_tugas)}</h4>
+                    <div class="text-xs font-semibold text-[#5C5149] mt-0.5">${esc(t.nama_gtk)}</div>
+                    <p class="text-xs text-[#8C8077] mt-2">${esc(t.catatan)}</p>
+                  </div>
+                  <div class="flex items-center justify-between pt-2 border-t border-[#EFE7DC]">
+                    <select data-status-tj="${esc(t.id)}" class="text-xs font-bold px-2.5 py-1 rounded-lg bg-[#FAF6F0] border border-[#E8DFD3]">
+                      <option value="Belum" ${t.status === 'Belum' ? 'selected' : ''}>Belum</option>
+                      <option value="Proses" ${t.status === 'Proses' ? 'selected' : ''}>Proses</option>
+                      <option value="Selesai" ${t.status === 'Selesai' ? 'selected' : ''}>Selesai</option>
+                    </select>
+                    ${state.currentUser.role === 'admin' ? `
+                      <button data-del="tanggung_jawab:${esc(t.id)}" class="p-1.5 rounded-lg text-[#E98B8B] hover:bg-[#E98B8B]/10">
+                        <i data-lucide="trash-2" class="w-4 h-4"></i>
+                      </button>
+                    ` : ''}
+                  </div>
+                </div>
+              `).join('')
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    function openAddTjModal() {
+      const isAdmin = state.currentUser.role === 'admin';
+      const gtkOptions = state.data.users_gtk.map(u => `<option value="${esc(u.id)}">${esc(u.nama)}</option>`).join('');
+      openModal('Tambah Tugas Tambahan', `
+        <form id="form-tj" class="space-y-3.5">
+          ${isAdmin ? `
+            <div>
+              <label class="block text-xs font-bold text-[#5C5149] mb-1">Pilih GTK</label>
+              <select name="gtk_id" required class="w-full px-3.5 py-2.5 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm">
+                ${gtkOptions || `<option value="">Belum ada data GTK</option>`}
+              </select>
+            </div>
+          ` : ''}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-[#5C5149] mb-1">Tanggal</label>
+              <input type="date" name="tanggal" value="${todayStr()}" required class="w-full px-3 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-[#5C5149] mb-1">Kategori</label>
+              <select name="kategori" class="w-full px-3 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm">
+                <option value="Piket Harian">Piket Harian</option>
+                <option value="Wali Kelas">Wali Kelas</option>
+                <option value="Pembina Ekskul">Pembina Ekskul</option>
+                <option value="Administrasi">Administrasi</option>
+                <option value="Lainnya">Lainnya</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-[#5C5149] mb-1">Nama Tugas</label>
+            <input type="text" name="nama_tugas" required placeholder="Contoh: Piket Gerbang Pagi" class="w-full px-3.5 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-[#5C5149] mb-1">Catatan Pelaksanaan</label>
+            <textarea name="catatan" rows="2" class="w-full px-3.5 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm"></textarea>
+          </div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" id="btn-cancel-modal" class="px-4 py-2 rounded-xl border border-[#E8DFD3] text-sm font-semibold">Batal</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-[#B3A1C9] text-white text-sm font-bold">Simpan</button>
+          </div>
+        </form>
+      `, () => {
+        document.getElementById('btn-cancel-modal').onclick = closeModal;
+        document.getElementById('form-tj').onsubmit = async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const gtkId = isAdmin ? fd.get('gtk_id') : state.currentUser.id;
+          const gtkObj = isAdmin ? state.data.users_gtk.find(u => u.id === gtkId) : state.currentUser;
+          if (!gtkObj) { showToast('Pilih GTK terlebih dahulu.', 'warning'); return; }
+          await addRecord('tanggung_jawab', {
+            gtk_id: gtkObj.id,
+            nama_gtk: gtkObj.nama,
+            tanggal: fd.get('tanggal'),
+            nama_tugas: fd.get('nama_tugas'),
+            kategori: fd.get('kategori'),
+            status: 'Selesai',
+            catatan: fd.get('catatan') || '-'
+          });
+          closeModal();
+          showToast('Tugas tambahan berhasil disimpan.', 'success');
+          render();
+        };
+      });
+    }
+
+    // =========================================================================
+    // 4. MENU CATATAN PEMBINAAN
+    // =========================================================================
+    function renderPembinaanView() {
+      const list = getScopedList('pembinaan');
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-extrabold text-[#3F342D] flex items-center gap-2">
+                <span class="w-7 h-7 rounded-full bg-[#E9C97E]/35 text-[#8a681e] text-sm flex items-center justify-center">4</span>
+                Catatan Pembinaan
+              </h2>
+              <p class="text-xs text-[#8C8077]">Dokumentasi temuan, klarifikasi, pembinaan, dan komitmen perbaikan.</p>
+            </div>
+            ${state.currentUser.role === 'admin' ? `
+              <button id="btn-add-pembinaan" class="px-4 py-2.5 rounded-xl bg-[#E9C97E] text-[#3F342D] text-sm font-extrabold shadow-sm hover:opacity-90 flex items-center justify-center gap-1.5">
+                <i data-lucide="plus" class="w-4 h-4"></i> Catat Temuan
+              </button>
+            ` : ''}
+          </div>
+
+          <div class="space-y-3.5">
+            ${list.length === 0 ? `<div class="card-warm p-8 text-center text-sm text-[#8C8077]">Belum ada catatan pembinaan.</div>` :
+              list.map(p => `
+                <div class="card-warm p-5 border-l-4 border-l-[#E9C97E]">
+                  <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div>
+                      <h4 class="font-extrabold text-[#3F342D]">${esc(p.nama_gtk)}</h4>
+                      <span class="text-xs text-[#8C8077]">${esc(p.tanggal)}</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <span class="px-2.5 py-1 rounded-full text-xs font-bold ${p.status === 'Selesai' ? 'bg-[#8FB8A2]/20 text-[#48755d]' : 'bg-[#E9C97E]/35 text-[#8a681e]'}">${esc(p.status)}</span>
+                      <button data-edit-pm="${esc(p.id)}" class="px-3 py-1 rounded-lg bg-[#FAF6F0] border border-[#E8DFD3] text-xs font-bold text-[#3F342D] hover:bg-[#EFE7DC]">
+                        Tanggapi / Update
+                      </button>
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    <div class="p-3 rounded-xl bg-[#FDFBF7] border border-[#EFE7DC]">
+                      <div class="font-bold text-[#b55555] mb-1">Temuan</div>
+                      <p class="text-[#5C5149]">${esc(p.temuan)}</p>
+                    </div>
+                    <div class="p-3 rounded-xl bg-[#FDFBF7] border border-[#EFE7DC]">
+                      <div class="font-bold text-[#48755d] mb-1">Klarifikasi GTK</div>
+                      <p class="text-[#5C5149]">${esc(p.klarifikasi || 'Belum ada klarifikasi.')}</p>
+                    </div>
+                    <div class="p-3 rounded-xl bg-[#FDFBF7] border border-[#EFE7DC]">
+                      <div class="font-bold text-[#5c7f91] mb-1">Arahan Pembinaan</div>
+                      <p class="text-[#5C5149]">${esc(p.arahan_pembinaan || '-')}</p>
+                    </div>
+                    <div class="p-3 rounded-xl bg-[#FDFBF7] border border-[#EFE7DC]">
+                      <div class="font-bold text-[#674f82] mb-1">Komitmen</div>
+                      <p class="text-[#5C5149]">${esc(p.komitmen || 'Belum ada komitmen.')}</p>
+                    </div>
+                  </div>
+                </div>
+              `).join('')
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    function openAddPembinaanModal() {
+      const gtkOptions = state.data.users_gtk.map(u => `<option value="${esc(u.id)}">${esc(u.nama)}</option>`).join('');
+      openModal('Buat Catatan Pembinaan Baru', `
+        <form id="form-pembinaan" class="space-y-3.5">
+          <div>
+            <label class="block text-xs font-bold text-[#5C5149] mb-1">Pilih GTK</label>
+            <select name="gtk_id" required class="w-full px-3.5 py-2.5 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm">
+              ${gtkOptions || `<option value="">Belum ada data GTK</option>`}
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-[#5C5149] mb-1">Tanggal</label>
+            <input type="date" name="tanggal" value="${todayStr()}" required class="w-full px-3 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-[#5C5149] mb-1">Temuan</label>
+            <textarea name="temuan" rows="2" required class="w-full px-3.5 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm"></textarea>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-[#5C5149] mb-1">Arahan Pembinaan</label>
+            <textarea name="arahan_pembinaan" rows="2" required class="w-full px-3.5 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm"></textarea>
+          </div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" id="btn-cancel-modal" class="px-4 py-2 rounded-xl border border-[#E8DFD3] text-sm font-semibold">Batal</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-[#E9C97E] text-[#3F342D] text-sm font-extrabold">Simpan</button>
+          </div>
+        </form>
+      `, () => {
+        document.getElementById('btn-cancel-modal').onclick = closeModal;
+        document.getElementById('form-pembinaan').onsubmit = async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const gtkObj = state.data.users_gtk.find(u => u.id === fd.get('gtk_id'));
+          if (!gtkObj) { showToast('Pilih GTK terlebih dahulu.', 'warning'); return; }
+          await addRecord('pembinaan', {
+            gtk_id: gtkObj.id,
+            nama_gtk: gtkObj.nama,
+            tanggal: fd.get('tanggal'),
+            temuan: fd.get('temuan'),
+            klarifikasi: '',
+            arahan_pembinaan: fd.get('arahan_pembinaan'),
+            komitmen: '',
+            status: 'Terbuka'
+          });
+          closeModal();
+          showToast('Catatan pembinaan ditambahkan.', 'success');
+          render();
+        };
+      });
+    }
+
+    function openEditPembinaanModal(id) {
+      const p = state.data.pembinaan.find(x => x.id === id);
+      if (!p) return;
+      openModal('Klarifikasi & Komitmen Pembinaan', `
+        <form id="form-edit-pm" class="space-y-3.5">
+          <div class="p-3 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-xs">
+            <strong>Temuan:</strong> ${esc(p.temuan)}
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-[#5C5149] mb-1">Klarifikasi</label>
+            <textarea name="klarifikasi" rows="2" class="w-full px-3.5 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm">${esc(p.klarifikasi)}</textarea>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-[#5C5149] mb-1">Komitmen Perbaikan</label>
+            <textarea name="komitmen" rows="2" class="w-full px-3.5 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm">${esc(p.komitmen)}</textarea>
+          </div>
+          ${state.currentUser.role === 'admin' ? `
+            <div>
+              <label class="block text-xs font-bold text-[#5C5149] mb-1">Status</label>
+              <select name="status" class="w-full px-3.5 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm">
+                <option value="Terbuka" ${p.status === 'Terbuka' ? 'selected' : ''}>Terbuka</option>
+                <option value="Selesai" ${p.status === 'Selesai' ? 'selected' : ''}>Selesai</option>
+              </select>
+            </div>
+          ` : ''}
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" id="btn-cancel-modal" class="px-4 py-2 rounded-xl border border-[#E8DFD3] text-sm font-semibold">Batal</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-[#8FB8A2] text-white text-sm font-bold">Simpan Perubahan</button>
+          </div>
+        </form>
+      `, () => {
+        document.getElementById('btn-cancel-modal').onclick = closeModal;
+        document.getElementById('form-edit-pm').onsubmit = async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const updates = {
+            klarifikasi: fd.get('klarifikasi'),
+            komitmen: fd.get('komitmen')
+          };
+          if (state.currentUser.role === 'admin') {
+            updates.status = fd.get('status');
+          }
+          await updateRecord('pembinaan', id, updates);
+          closeModal();
+          showToast('Tanggapan pembinaan berhasil disimpan.', 'success');
+          render();
+        };
+      });
+    }
+
+    // =========================================================================
+    // 5. MENU REKAP & EVALUASI (GRAFIK & CETAK LAPORAN BULANAN)
+    // =========================================================================
+    function renderRekapView() {
+      const bulan = state.filterBulan;
+      const filterByMonth = (arr) => arr.filter(x => (x.tanggal || '').startsWith(bulan));
+
+      const kp = filterByMonth(getScopedList('kepulangan'));
+      const pb = filterByMonth(getScopedList('pembelajaran'));
+      const tj = filterByMonth(getScopedList('tanggung_jawab'));
+      const pm = filterByMonth(getScopedList('pembinaan'));
+
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-extrabold text-[#3F342D] flex items-center gap-2">
+                <span class="w-7 h-7 rounded-full bg-[#8BB8CE]/25 text-[#49788f] text-sm flex items-center justify-center">5</span>
+                Rekap &amp; Evaluasi Bulanan
+              </h2>
+              <p class="text-xs text-[#8C8077]">Statistik, grafik visual, dan laporan siap cetak.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 no-print">
+              <input type="month" id="filter-bulan" value="${esc(bulan)}" class="px-3 py-2 rounded-xl bg-white border border-[#E8DFD3] text-sm font-semibold" />
+              <button onclick="window.print()" class="px-4 py-2 rounded-xl bg-[#8BB8CE] text-white text-sm font-bold shadow-sm hover:opacity-90 flex items-center gap-1.5">
+                <i data-lucide="printer" class="w-4 h-4"></i> Cetak Laporan
+              </button>
+            </div>
+          </div>
+
+          <!-- Ringkasan Angka -->
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div class="card-warm p-4 text-center">
+              <div class="text-2xl font-extrabold text-[#E98B8B]">${kp.length}</div>
+              <div class="text-xs font-semibold text-[#8C8077]">Total Kepulangan</div>
+            </div>
+            <div class="card-warm p-4 text-center">
+              <div class="text-2xl font-extrabold text-[#8FB8A2]">${pb.length}</div>
+              <div class="text-xs font-semibold text-[#8C8077]">Sesi Pembelajaran</div>
+            </div>
+            <div class="card-warm p-4 text-center">
+              <div class="text-2xl font-extrabold text-[#B3A1C9]">${tj.length}</div>
+              <div class="text-xs font-semibold text-[#8C8077]">Tugas Tambahan</div>
+            </div>
+            <div class="card-warm p-4 text-center">
+              <div class="text-2xl font-extrabold text-[#d6ad4d]">${pm.length}</div>
+              <div class="text-xs font-semibold text-[#8C8077]">Catatan Pembinaan</div>
+            </div>
+          </div>
+
+          <!-- Grafik Statistik -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="card-warm p-5">
+              <h3 class="text-sm font-extrabold text-[#3F342D] mb-3">Grafik Kepatuhan Kepulangan</h3>
+              <div class="h-60 relative"><canvas id="chart-kepulangan"></canvas></div>
+            </div>
+            <div class="card-warm p-5">
+              <h3 class="text-sm font-extrabold text-[#3F342D] mb-3">Grafik Ketepatan Masuk Kelas &amp; Tugas</h3>
+              <div class="h-60 relative"><canvas id="chart-pembelajaran"></canvas></div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function initRekapCharts() {
+      state.chartInstances.forEach(c => c.destroy());
+      state.chartInstances = [];
+
+      const bulan = state.filterBulan;
+      const filterByMonth = (arr) => arr.filter(x => (x.tanggal || '').startsWith(bulan));
+      const kp = filterByMonth(getScopedList('kepulangan'));
+      const pb = filterByMonth(getScopedList('pembelajaran'));
+      const tj = filterByMonth(getScopedList('tanggung_jawab'));
+
+      const ctx1 = document.getElementById('chart-kepulangan');
+      if (ctx1) {
+        const c1 = new Chart(ctx1, {
+          type: 'doughnut',
+          data: {
+            labels: ['Tepat Waktu', 'Pulang Awal'],
+            datasets: [{
+              data: [
+                kp.filter(x => x.status === 'Tepat Waktu').length,
+                kp.filter(x => x.status === 'Pulang Awal').length
+              ],
+              backgroundColor: ['#8FB8A2', '#E98B8B'],
+              borderWidth: 2,
+              borderColor: '#FFFFFF'
+            }]
+          },
+          options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }
+        });
+        state.chartInstances.push(c1);
+      }
+
+      const ctx2 = document.getElementById('chart-pembelajaran');
+      if (ctx2) {
+        const c2 = new Chart(ctx2, {
+          type: 'bar',
+          data: {
+            labels: ['Masuk Tepat', 'Terlambat', 'Tugas Selesai', 'Tugas Proses'],
+            datasets: [{
+              label: 'Jumlah',
+              data: [
+                pb.filter(x => x.status_masuk === 'Tepat Waktu').length,
+                pb.filter(x => x.status_masuk === 'Terlambat').length,
+                tj.filter(x => x.status === 'Selesai').length,
+                tj.filter(x => x.status === 'Proses').length
+              ],
+              backgroundColor: ['#8FB8A2', '#E9C97E', '#B3A1C9', '#8BB8CE'],
+              borderRadius: 8
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } }
+          }
+        });
+        state.chartInstances.push(c2);
+      }
+    }
+
+    // =========================================================================
+    // 6. MENU DATA GTK (KHUSUS ADMIN)
+    // =========================================================================
+    function renderDataGtkView() {
+      const list = state.data.users_gtk;
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-extrabold text-[#3F342D]">Data Induk GTK</h2>
+              <p class="text-xs text-[#8C8077]">Kelola akun login Guru &amp; Tenaga Kependidikan di Firestore.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="btn-download-template-gtk" class="px-3.5 py-2.5 rounded-xl bg-white border border-[#E8DFD3] text-[#3F342D] text-xs sm:text-sm font-bold shadow-sm hover:bg-[#FAF6F0] flex items-center justify-center gap-1.5">
+                <i data-lucide="download" class="w-4 h-4 text-[#8BB8CE]"></i> Template Excel
+              </button>
+              <button id="btn-import-gtk" class="px-3.5 py-2.5 rounded-xl bg-[#8BB8CE] text-white text-xs sm:text-sm font-bold shadow-sm hover:opacity-90 flex items-center justify-center gap-1.5">
+                <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Impor Excel
+              </button>
+              <button id="btn-add-gtk" class="px-4 py-2.5 rounded-xl bg-[#8FB8A2] text-white text-xs sm:text-sm font-bold shadow-sm hover:opacity-90 flex items-center justify-center gap-1.5">
+                <i data-lucide="user-plus" class="w-4 h-4"></i> Tambah GTK
+              </button>
+            </div>
+          </div>
+
+          <div class="card-warm overflow-hidden">
+            ${list.length === 0 ? `<p class="p-8 text-center text-sm text-[#8C8077]">Belum ada data GTK. Tambahkan akun pertama Anda.</p>` : `
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-sm">
+                  <thead class="bg-[#FDFBF7] border-b border-[#E8DFD3] text-xs font-bold text-[#8C8077]">
+                    <tr>
+                      <th class="px-4 py-3">NIP</th>
+                      <th class="px-4 py-3">Nama GTK</th>
+                      <th class="px-4 py-3">Jabatan</th>
+                      <th class="px-4 py-3">Username</th>
+                      <th class="px-4 py-3 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[#EFE7DC]">
+                    ${list.map(u => `
+                      <tr class="hover:bg-[#FAF6F0]/60">
+                        <td class="px-4 py-3 text-xs">${esc(u.nip)}</td>
+                        <td class="px-4 py-3 font-bold text-[#3F342D]">${esc(u.nama)}</td>
+                        <td class="px-4 py-3 text-xs">${esc(u.jabatan)}</td>
+                        <td class="px-4 py-3 font-mono text-xs">${esc(u.username)}</td>
+                        <td class="px-4 py-3 text-right">
+                          <button data-del="users_gtk:${esc(u.id)}" class="p-1.5 rounded-lg text-[#E98B8B] hover:bg-[#E98B8B]/10">
+                            <i data-lucide="trash-2" class="w-4 h-4"></i>
+                          </button>
+                        </td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    function openAddGtkModal() {
+      openModal('Tambah Akun GTK Baru', `
+        <form id="form-gtk" class="space-y-3.5">
+          <div>
+            <label class="block text-xs font-bold text-[#5C5149] mb-1">NIP / ID Pegawai</label>
+            <input type="text" name="nip" required class="w-full px-3.5 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-[#5C5149] mb-1">Nama Lengkap &amp; Gelar</label>
+            <input type="text" name="nama" required class="w-full px-3.5 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-[#5C5149] mb-1">Jabatan / Mapel</label>
+            <input type="text" name="jabatan" required class="w-full px-3.5 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm" />
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-[#5C5149] mb-1">Username Login</label>
+              <input type="text" name="username" required class="w-full px-3.5 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-[#5C5149] mb-1">Password</label>
+              <input type="text" name="password" required class="w-full px-3.5 py-2 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm" />
+            </div>
+          </div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" id="btn-cancel-modal" class="px-4 py-2 rounded-xl border border-[#E8DFD3] text-sm font-semibold">Batal</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-[#8FB8A2] text-white text-sm font-bold">Simpan GTK</button>
+          </div>
+        </form>
+      `, () => {
+        document.getElementById('btn-cancel-modal').onclick = closeModal;
+        document.getElementById('form-gtk').onsubmit = async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          await addRecord('users_gtk', {
+            nip: fd.get('nip'),
+            nama: fd.get('nama'),
+            jabatan: fd.get('jabatan'),
+            username: fd.get('username').trim(),
+            password: fd.get('password'),
+            role: 'gtk',
+            status_aktif: true
+          });
+          closeModal();
+          showToast('Akun GTK berhasil ditambahkan.', 'success');
+          render();
+        };
+      });
+    }
+
+    // Download Template Excel Data GTK
+    function downloadGtkTemplateExcel() {
+      if (typeof XLSX === 'undefined') {
+        showToast('Library Excel belum siap, coba beberapa saat lagi.', 'error');
+        return;
+      }
+      const rows = [
+        {
+          NIP: '198801012015011001',
+          Nama: 'Budi Santoso, S.Pd.',
+          Jabatan: 'Guru Bahasa Indonesia',
+          Username: 'budi',
+          Password: '123'
+        }
+      ];
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Data_GTK');
+      XLSX.writeFile(wb, 'Template_Data_GTK.xlsx');
+      showToast('Template Excel berhasil diunduh.', 'success');
+    }
+
+    // Modal Impor Excel Data GTK
+    function openImportGtkModal() {
+      openModal('Impor Excel Data Guru / GTK', `
+        <form id="form-import-gtk" class="space-y-4">
+          <div class="p-3.5 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-xs text-[#5C5149] space-y-1">
+            <div class="font-bold text-[#3F342D]">Format Kolom Excel (.xlsx / .xls / .csv):</div>
+            <div>Wajib memiliki header: <code>NIP</code>, <code>Nama</code>, <code>Jabatan</code>, <code>Username</code>, <code>Password</code></div>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-[#5C5149] mb-1.5">Pilih File Excel</label>
+            <input type="file" id="file-excel-gtk" accept=".xlsx,.xls,.csv" required
+              class="w-full px-3.5 py-2.5 rounded-xl bg-[#FDFBF7] border border-[#E8DFD3] text-sm file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#8BB8CE]/20 file:text-[#49788f] hover:file:bg-[#8BB8CE]/30" />
+          </div>
+          <div id="import-preview-info" class="hidden text-xs font-semibold text-[#48755d] bg-[#8FB8A2]/15 px-3 py-2 rounded-xl"></div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" id="btn-cancel-modal" class="px-4 py-2 rounded-xl border border-[#E8DFD3] text-sm font-semibold">Batal</button>
+            <button type="submit" id="btn-submit-import" class="px-4 py-2 rounded-xl bg-[#8BB8CE] text-white text-sm font-bold">Proses Impor</button>
+          </div>
+        </form>
+      `, () => {
+        let parsedRows = [];
+        document.getElementById('btn-cancel-modal').onclick = closeModal;
+
+        const fileInput = document.getElementById('file-excel-gtk');
+        const infoBox = document.getElementById('import-preview-info');
+
+        fileInput.onchange = (e) => {
+          const file = e.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = (evt) => {
+            try {
+              const data = new Uint8Array(evt.target.result);
+              const workbook = XLSX.read(data, { type: 'array' });
+              const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+              const rawRows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+
+              parsedRows = rawRows.map(r => {
+                // Dukung variasi huruf besar/kecil pada nama kolom
+                const getVal = (...keys) => {
+                  for (const k of keys) {
+                    const foundKey = Object.keys(r).find(rk => rk.trim().toLowerCase() === k.toLowerCase());
+                    if (foundKey !== undefined && String(r[foundKey]).trim() !== '') {
+                      return String(r[foundKey]).trim();
+                    }
+                  }
+                  return '';
+                };
+                return {
+                  nip: getVal('NIP', 'nip', 'ID'),
+                  nama: getVal('Nama', 'nama', 'Nama Lengkap', 'Nama Guru'),
+                  jabatan: getVal('Jabatan', 'jabatan', 'Mapel'),
+                  username: getVal('Username', 'username', 'User'),
+                  password: getVal('Password', 'password', 'Pass') || '123'
+                };
+              }).filter(row => row.nama && row.username);
+
+              if (parsedRows.length === 0) {
+                infoBox.classList.remove('hidden');
+                infoBox.textContent = 'Tidak ada baris valid yang ditemukan. Pastikan kolom Nama dan Username terisi.';
+              } else {
+                infoBox.classList.remove('hidden');
+                infoBox.textContent = `Ditemukan ${parsedRows.length} data GTK siap diimpor.`;
+              }
+            } catch (err) {
+              console.error(err);
+              showToast('Gagal membaca file Excel.', 'error');
+            }
+          };
+          reader.readAsArrayBuffer(file);
+        };
+
+        document.getElementById('form-import-gtk').onsubmit = async (e) => {
+          e.preventDefault();
+          if (parsedRows.length === 0) {
+            showToast('Pilih file Excel dengan data GTK yang valid terlebih dahulu.', 'warning');
+            return;
+          }
+          const btnSubmit = document.getElementById('btn-submit-import');
+          btnSubmit.disabled = true;
+          btnSubmit.textContent = 'Mengimpor...';
+
+          let addedCount = 0;
+          let skippedCount = 0;
+          for (const row of parsedRows) {
+            const exists = state.data.users_gtk.some(
+              u => (u.username || '').toLowerCase() === row.username.toLowerCase()
+            );
+            if (exists) {
+              skippedCount++;
+              continue;
+            }
+            await addRecord('users_gtk', {
+              nip: row.nip || '-',
+              nama: row.nama,
+              jabatan: row.jabatan || 'Guru',
+              username: row.username,
+              password: row.password,
+              role: 'gtk',
+              status_aktif: true
+            });
+            addedCount++;
+          }
+          closeModal();
+          showToast(
+            `Impor selesai: ${addedCount} ditambahkan${skippedCount > 0 ? `, ${skippedCount} dilewati (username sudah ada)` : ''}.`,
+            'success'
+          );
+          render();
+        };
+      });
+    }
+
+    // =========================================================================
+    // MAIN RENDERER & EVENT BINDING
+    // =========================================================================
+    function render() {
+      const banner = document.getElementById('preview-banner');
+      if (IS_PREVIEW) banner.classList.remove('hidden');
+      else banner.classList.add('hidden');
+
+      const container = document.getElementById('app-container');
+
+      if (!state.currentUser) {
+        container.innerHTML = renderLoginView();
+        lucide.createIcons();
+        bindLoginEvents();
+        return;
+      }
+
+      const navItems = getNavItems();
+      let mainView = '';
+      switch (state.activeMenu) {
+        case 'kepulangan': mainView = renderKepulanganView(); break;
+        case 'pembelajaran': mainView = renderPembelajaranView(); break;
+        case 'tanggung_jawab': mainView = renderTanggungJawabView(); break;
+        case 'pembinaan': mainView = renderPembinaanView(); break;
+        case 'rekap': mainView = renderRekapView(); break;
+        case 'data_gtk': mainView = renderDataGtkView(); break;
+        default: mainView = renderDashboardView();
+      }
+
+      container.innerHTML = `
+        <div class="flex min-h-screen w-full">
+          <!-- Fixed Sidebar (Desktop) -->
+          <aside id="sidebar-desktop" class="hidden md:flex flex-col fixed left-0 top-0 bottom-0 w-64 glass-nav border-r z-40 p-4 ${IS_PREVIEW ? 'pt-12' : ''}">
+            <div class="flex items-center gap-3 px-2 mb-6">
+              <div class="w-10 h-10 rounded-xl bg-[#E98B8B]/15 flex items-center justify-center">
+                <i data-lucide="shield-check" class="w-6 h-6 text-[#E98B8B]"></i>
+              </div>
+              <div>
+                <div class="font-extrabold text-sm text-[#3F342D] leading-tight">Disiplin GTK</div>
+                <div class="text-[11px] font-semibold text-[#8C8077]">${state.currentUser.role === 'admin' ? 'Panel Admin' : 'Portal GTK'}</div>
+              </div>
+            </div>
+
+            <nav class="flex-1 space-y-1">
+              ${navItems.map(item => `
+                <button data-nav="${item.id}" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold transition ${state.activeMenu === item.id ? 'bg-[#FAF6F0] text-[#3F342D] border border-[#E8DFD3] shadow-sm' : 'text-[#8C8077] hover:bg-[#FAF6F0]/60'}">
+                  <i data-lucide="${item.icon}" class="w-4 h-4" style="color: ${state.activeMenu === item.id ? item.color : '#8C8077'}"></i>
+                  <span>${item.label}</span>
+                </button>
+              `).join('')}
+            </nav>
+
+            <div class="pt-4 mt-4 border-t border-[#E8DFD3]">
+              <div class="px-2 mb-3">
+                <div class="text-xs font-extrabold text-[#3F342D] truncate">${esc(state.currentUser.nama)}</div>
+                <div class="text-[11px] text-[#8C8077] truncate">${esc(state.currentUser.jabatan || state.currentUser.role)}</div>
+              </div>
+              <button id="btn-logout-desktop" class="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-[#E8DFD3] text-xs font-bold text-[#E98B8B] hover:bg-[#E98B8B]/10 transition">
+                <i data-lucide="log-out" class="w-4 h-4"></i> Keluar
+              </button>
+            </div>
+          </aside>
+
+          <!-- Main Content -->
+          <main id="main-content" class="flex-1 md:ml-64 w-full p-4 sm:p-6 pb-28 md:pb-8">
+            <!-- Mobile Header -->
+            <div class="flex md:hidden items-center justify-between mb-4 pb-3 border-b border-[#E8DFD3]">
+              <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 rounded-xl bg-[#E98B8B]/15 flex items-center justify-center">
+                  <i data-lucide="shield-check" class="w-5 h-5 text-[#E98B8B]"></i>
+                </div>
+                <div>
+                  <div class="font-extrabold text-sm text-[#3F342D]">Disiplin GTK</div>
+                  <div class="text-[10px] font-semibold text-[#8C8077]">${esc(state.currentUser.nama)}</div>
+                </div>
+              </div>
+              <button id="btn-logout-mobile" class="p-2 rounded-xl border border-[#E8DFD3] bg-white text-[#E98B8B]">
+                <i data-lucide="log-out" class="w-4 h-4"></i>
+              </button>
+            </div>
+
+            ${mainView}
+          </main>
+
+          <!-- Floating Bottom Nav Bar (Mobile) -->
+          <nav id="bottom-nav-mobile" class="md:hidden fixed bottom-3 left-3 right-3 glass-nav border rounded-2xl shadow-lg z-40 px-1.5 py-1.5 flex items-center justify-around overflow-x-auto">
+            ${navItems.slice(0, 6).map(item => `
+              <button data-nav="${item.id}" class="flex flex-col items-center justify-center gap-0.5 px-2.5 py-1.5 rounded-xl min-w-[52px] transition ${state.activeMenu === item.id ? 'bg-[#FAF6F0] text-[#3F342D]' : 'text-[#8C8077]'}">
+                <i data-lucide="${item.icon}" class="w-4 h-4" style="color: ${state.activeMenu === item.id ? item.color : '#8C8077'}"></i>
+                <span class="text-[10px] font-bold">${item.label}</span>
+              </button>
+            `).join('')}
+          </nav>
+        </div>
+      `;
+
+      lucide.createIcons();
+      bindAppEvents();
+      if (state.activeMenu === 'rekap') initRekapCharts();
+    }
+
+    function bindLoginEvents() {
+      document.getElementById('tab-gtk').onclick = () => { state.loginTab = 'gtk'; render(); };
+      document.getElementById('tab-admin').onclick = () => { state.loginTab = 'admin'; render(); };
+      document.getElementById('login-form').onsubmit = async (e) => {
+        e.preventDefault();
+        const password = document.getElementById('login-password').value;
+        if (state.loginTab === 'admin') {
+          const email = document.getElementById('login-email').value;
+          await handleAdminLogin(email, password);
+        } else {
+          const username = document.getElementById('login-username').value;
+          await handleGtkLogin(username, password);
+        }
+      };
+    }
+
+    function bindAppEvents() {
+      document.querySelectorAll('[data-nav]').forEach(btn => {
+        btn.onclick = () => {
+          state.activeMenu = btn.getAttribute('data-nav');
+          render();
+          document.getElementById('app-root').scrollTop = 0;
+        };
+      });
+
+      const loDesk = document.getElementById('btn-logout-desktop');
+      const loMob = document.getElementById('btn-logout-mobile');
+      if (loDesk) loDesk.onclick = handleLogout;
+      if (loMob) loMob.onclick = handleLogout;
+
+      const btnKp = document.getElementById('btn-add-kepulangan');
+      if (btnKp) btnKp.onclick = openAddKepulanganModal;
+
+      const btnPb = document.getElementById('btn-add-pembelajaran');
+      if (btnPb) btnPb.onclick = openAddPembelajaranModal;
+
+      const btnTj = document.getElementById('btn-add-tj');
+      if (btnTj) btnTj.onclick = openAddTjModal;
+
+      const btnPm = document.getElementById('btn-add-pembinaan');
+      if (btnPm) btnPm.onclick = openAddPembinaanModal;
+
+      const btnGtk = document.getElementById('btn-add-gtk');
+      if (btnGtk) btnGtk.onclick = openAddGtkModal;
+
+      const btnImportGtk = document.getElementById('btn-import-gtk');
+      if (btnImportGtk) btnImportGtk.onclick = openImportGtkModal;
+
+      const btnTplGtk = document.getElementById('btn-download-template-gtk');
+      if (btnTplGtk) btnTplGtk.onclick = downloadGtkTemplateExcel;
+
+      document.querySelectorAll('[data-edit-pm]').forEach(btn => {
+        btn.onclick = () => openEditPembinaanModal(btn.getAttribute('data-edit-pm'));
+      });
+
+      document.querySelectorAll('[data-status-tj]').forEach(sel => {
+        sel.onchange = async () => {
+          const id = sel.getAttribute('data-status-tj');
+          await updateRecord('tanggung_jawab', id, { status: sel.value });
+          showToast('Status tugas diperbarui.', 'success');
+          render();
+        };
+      });
+
+      document.querySelectorAll('[data-del]').forEach(btn => {
+        btn.onclick = () => {
+          const [col, id] = btn.getAttribute('data-del').split(':');
+          openConfirmModal('Yakin ingin menghapus data ini?', async () => {
+            await deleteRecord(col, id);
+            showToast('Data berhasil dihapus.', 'info');
+            render();
+          });
+        };
+      });
+
+      const filterBulan = document.getElementById('filter-bulan');
+      if (filterBulan) {
+        filterBulan.onchange = () => {
+          state.filterBulan = filterBulan.value;
+          render();
+        };
+      }
+    }
+
+    // Start App
+    initPreviewDummyData();
+    render();
+  </script>
+</body>
+</html>
